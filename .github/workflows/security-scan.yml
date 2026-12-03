@@ -89,7 +89,7 @@ jobs:
         with:
           category: /language:go
           output: codeql-results
-          upload: always
+          upload: never
 
       - uses: actions/upload-artifact@v4
         with:
