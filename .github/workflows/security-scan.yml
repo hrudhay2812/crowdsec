@@ -1,0 +1,97 @@
+name: Security scan (CSCI-8420 code review)
+
+# Runs the four scanners required by issue #112 against this fork.
+# Create the branch from tag v1.8.1 so the code scanned matches the assignment,
+# then run this from the Actions tab.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  security-events: write
+
+jobs:
+  scanners:
+    name: gosec, semgrep, govulncheck
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      # --- gosec ---
+      - name: Install gosec
+        run: go install github.com/securego/gosec/v2/cmd/gosec@latest
+      - name: Run gosec
+        continue-on-error: true          # findings must not fail the job
+        run: gosec -fmt sarif -out gosec.sarif ./...
+
+      # --- semgrep ---
+      - name: Install semgrep
+        run: pip install semgrep
+      - name: Run semgrep
+        continue-on-error: true
+        run: semgrep scan --config p/golang --config p/secrets --sarif -o semgrep.sarif --metrics=off
+
+      # --- govulncheck ---
+      - name: Install govulncheck
+        run: go install golang.org/x/vuln/cmd/govulncheck@latest
+      - name: Run govulncheck
+        continue-on-error: true
+        run: govulncheck ./... > govulncheck.txt 2>&1
+
+      - name: Record versions
+        run: |
+          {
+            echo "scanned commit: $(git rev-parse HEAD)"
+            echo "go: $(go version)"
+            echo "gosec: $(gosec --version 2>&1 | tr '\n' ' ')"
+            echo "semgrep: $(semgrep --version)"
+            echo "govulncheck: $(govulncheck -version 2>&1 | head -2 | tr '\n' ' ')"
+            echo "run date: $(date -u)"
+          } > tool-versions.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: scanner-output
+          path: |
+            gosec.sarif
+            semgrep.sarif
+            govulncheck.txt
+            tool-versions.txt
+
+  codeql:
+    name: CodeQL
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - uses: github/codeql-action/init@v3
+        with:
+          languages: go
+          queries: security-and-quality
+
+      - uses: github/codeql-action/autobuild@v3
+
+      - uses: github/codeql-action/analyze@v3
+        with:
+          category: /language:go
+          output: codeql-results
+          upload: always
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: codeql-output
+          path: codeql-results/*.sarif
